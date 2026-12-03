@@ -1,14 +1,18 @@
 import hashlib
 import json
 import os
+import socket
 import time
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import urlsplit, urlunsplit
 
 import redis
 
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+REDIS_CONNECT_TIMEOUT_SECONDS = 10
+REDIS_SOCKET_TIMEOUT_SECONDS = 10
 QUEUE_KEY = "worksphere:jobs:queue"
 PROCESSING_KEY = "worksphere:jobs:processing"
 DEAD_LETTER_KEY = "worksphere:jobs:dead"
@@ -111,12 +115,73 @@ return cancelled
 
 def get_redis():
     return redis.Redis.from_url(
-        REDIS_URL,
+        _redis_connection_url(),
         decode_responses=True,
-        socket_connect_timeout=10,
-        socket_timeout=10,
+        socket_connect_timeout=REDIS_CONNECT_TIMEOUT_SECONDS,
+        socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
         health_check_interval=30,
     )
+
+
+def _is_upstash_host(host: str | None) -> bool:
+    return host is not None and (
+        host == "upstash.io" or host.endswith(".upstash.io")
+    )
+
+
+def _redis_connection_url() -> str:
+    parts = urlsplit(REDIS_URL)
+    if parts.scheme == "redis" and _is_upstash_host(parts.hostname):
+        return urlunsplit(parts._replace(scheme="rediss"))
+    return REDIS_URL
+
+
+def get_redis_failure_diagnostics(
+    error: Exception,
+) -> dict[str, str | int | bool]:
+    try:
+        parts = urlsplit(REDIS_URL)
+        host = parts.hostname
+        port = parts.port or 6379
+        scheme = parts.scheme
+        auth_configured = bool(parts.username or parts.password)
+        connection_scheme = urlsplit(_redis_connection_url()).scheme
+        tls_enabled = connection_scheme == "rediss"
+    except ValueError:
+        host = None
+        port = 6379
+        scheme = "invalid"
+        connection_scheme = "invalid"
+        auth_configured = False
+        tls_enabled = False
+
+    dns_status = "not_checked"
+    if host:
+        try:
+            socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            dns_status = "resolved"
+        except (OSError, ValueError):
+            dns_status = "failed"
+
+    error_types = []
+    current_error = error
+    seen_errors = set()
+    while current_error is not None and id(current_error) not in seen_errors:
+        seen_errors.add(id(current_error))
+        error_types.append(type(current_error).__name__)
+        current_error = current_error.__cause__ or current_error.__context__
+
+    return {
+        "scheme": scheme,
+        "connection_scheme": connection_scheme,
+        "tls": tls_enabled,
+        "auth_configured": auth_configured,
+        "dns": dns_status,
+        "error_types": "->".join(error_types),
+        "connect_timeout_seconds": REDIS_CONNECT_TIMEOUT_SECONDS,
+        "socket_timeout_seconds": REDIS_SOCKET_TIMEOUT_SECONDS,
+    }
+
 
 def _status_key(job_id: str) -> str:
     return f"worksphere:jobs:status:{job_id}"

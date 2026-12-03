@@ -116,7 +116,6 @@ def get_redis():
         socket_connect_timeout=10,
         socket_timeout=10,
         health_check_interval=30,
-        ssl=True,
     )
 
 def _status_key(job_id: str) -> str:

@@ -1,0 +1,158 @@
+﻿erDiagram
+    USER {
+        string id PK
+        string name
+        string email UK
+        string passwordHash
+        string platformRole
+        boolean isActive
+    }
+
+    ORGANIZATION {
+        string id PK
+        string name
+        string slug UK
+        string ownerId FK
+        boolean isArchived
+    }
+
+    MEMBERSHIP {
+        string id PK
+        string organizationId FK
+        string userId FK
+        string role
+    }
+
+    PROJECT {
+        string id PK
+        string organizationId FK
+        string createdById FK
+        string name
+        string status
+    }
+
+    TASK {
+        string id PK
+        string organizationId FK
+        string projectId FK
+        string assigneeId FK
+        string createdById FK
+        string milestoneId FK
+        string parentTaskId FK
+        string title
+        string status
+        int version
+    }
+
+    MILESTONE {
+        string id PK
+        string organizationId FK
+        string projectId FK
+        string createdById FK
+        string title
+        string status
+    }
+
+    COMMENT {
+        string id PK
+        string organizationId FK
+        string taskId FK
+        string authorId FK
+        string content
+    }
+
+    ATTACHMENT {
+        string id PK
+        string organizationId FK
+        string taskId FK
+        string uploadedById FK
+        string storageKey UK
+        int sizeBytes
+    }
+
+    TEAM {
+        string id PK
+        string organizationId FK
+        string createdById FK
+        string name
+    }
+
+    TEAM_MEMBER {
+        string id PK
+        string teamId FK
+        string userId FK
+        string role
+    }
+
+    INVITATION {
+        string id PK
+        string organizationId FK
+        string invitedById FK
+        string invitedUserId FK
+        string tokenHash UK
+        string status
+    }
+
+    ACTIVITY_LOG {
+        string id PK
+        string organizationId FK
+        string actorId FK
+        string entityType
+        string entityId
+    }
+
+    REFRESH_TOKEN {
+        string id PK
+        string userId FK
+        string tokenHash UK
+        datetime expiresAt
+    }
+
+    INTEGRATION_WEBHOOK_EVENT {
+        string id PK
+        string organizationId FK
+        string provider
+        string eventId
+        string eventType
+    }
+
+    USER ||--o{ ORGANIZATION : owns
+    USER ||--o{ MEMBERSHIP : has
+    ORGANIZATION ||--o{ MEMBERSHIP : contains
+
+    ORGANIZATION ||--o{ PROJECT : contains
+    USER ||--o{ PROJECT : creates
+
+    ORGANIZATION ||--o{ TASK : contains
+    PROJECT ||--o{ TASK : contains
+    USER ||--o{ TASK : creates
+    USER o|--o{ TASK : assigned_to
+
+    ORGANIZATION ||--o{ MILESTONE : contains
+    PROJECT ||--o{ MILESTONE : contains
+    USER ||--o{ MILESTONE : creates
+
+    TASK ||--o{ COMMENT : has
+    ORGANIZATION ||--o{ COMMENT : contains
+    USER ||--o{ COMMENT : writes
+
+    TASK ||--o{ ATTACHMENT : has
+    ORGANIZATION ||--o{ ATTACHMENT : contains
+    USER ||--o{ ATTACHMENT : uploads
+
+    ORGANIZATION ||--o{ TEAM : contains
+    USER ||--o{ TEAM : creates
+    TEAM ||--o{ TEAM_MEMBER : has
+    USER ||--o{ TEAM_MEMBER : joins
+
+    ORGANIZATION ||--o{ INVITATION : receives
+    USER ||--o{ INVITATION : sends
+    USER o|--o{ INVITATION : invited_user
+
+    ORGANIZATION ||--o{ ACTIVITY_LOG : records
+    USER o|--o{ ACTIVITY_LOG : performs
+
+    USER ||--o{ REFRESH_TOKEN : owns
+    ORGANIZATION ||--o{ INTEGRATION_WEBHOOK_EVENT : receives
+
+    TASK o|--o{ TASK : parent_of

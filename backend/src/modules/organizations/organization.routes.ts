@@ -6,6 +6,7 @@ import {
   getOrganizationByIdController,
   updateOrganizationController,
   archiveOrganizationController,
+  getOrganizationMembersController,
 } from "./organization.controller.js";
 
 const router = Router();
@@ -17,6 +18,11 @@ router.post("/", authenticate, createOrganizationController);
 router.get("/", authenticate, getUserOrganizationsController);
 
 router.get("/:organizationId", authenticate, getOrganizationByIdController);
+router.get(
+  "/:organizationId/members",
+  authenticate,
+  getOrganizationMembersController,
+);
 
 // Update organization (OWNER / ADMIN only)
 router.patch("/:organizationId", authenticate, updateOrganizationController);

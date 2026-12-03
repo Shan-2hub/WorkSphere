@@ -1,0 +1,11 @@
+groups:
+  - name: worksphere-availability
+    rules:
+      - alert: WorkSphereEndpointUnavailable
+        expr: probe_success == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "WorkSphere endpoint is failing: {{ $labels.instance }}"
+          description: "Blackbox probe has failed for at least two minutes."

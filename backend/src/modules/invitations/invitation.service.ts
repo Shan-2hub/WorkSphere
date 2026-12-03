@@ -1,5 +1,23 @@
 import { randomBytes, createHash } from "node:crypto";
 import { prisma } from "../../prisma/client.js";
+import { sendInvitationEmail } from "../../integrations/email.service.js";
+import {
+  createInvitation as persistInvitation,
+  createInvitationActivity,
+  createInvitationMembership,
+  findAcceptingUser,
+  findInvitationById,
+  findInvitationByToken,
+  findInvitationOrganization,
+  findInvitationPage,
+  findMembershipForUser,
+  findMembershipForUserInTransaction,
+  findOrganization,
+  findOrganizationMembership,
+  findPendingInvitation,
+  findUserByEmail,
+  updateInvitation,
+} from "./invitation.repository.js";
 import type {
   CreateInvitationInput,
   ListInvitationsQuery,
@@ -20,14 +38,7 @@ async function verifyOrganizationAdmin(
   organizationId: string,
   userId: string,
 ) {
-  const membership = await prisma.membership.findUnique({
-    where: {
-      organizationId_userId: {
-        organizationId,
-        userId,
-      },
-    },
-  });
+  const membership = await findOrganizationMembership(organizationId, userId);
 
   if (!membership) {
     throw new Error("FORBIDDEN");
@@ -37,10 +48,7 @@ async function verifyOrganizationAdmin(
     throw new Error("ADMIN_REQUIRED");
   }
 
-  const organization = await prisma.organization.findUnique({
-    where: { id: organizationId },
-    select: { id: true, isArchived: true },
-  });
+  const organization = await findOrganization(organizationId);
 
   if (!organization) {
     throw new Error("ORGANIZATION_NOT_FOUND");
@@ -58,47 +66,35 @@ export async function createInvitation(
   userId: string,
   input: CreateInvitationInput,
 ) {
-  await verifyOrganizationAdmin(organizationId, userId);
+  const membership = await verifyOrganizationAdmin(organizationId, userId);
+
+  if (input.role === "ADMIN" && membership.role !== "OWNER") {
+    throw new Error("OWNER_REQUIRED");
+  }
 
   const email = input.email.toLowerCase().trim();
 
-  const existingUser = await prisma.user.findUnique({
-    where: { email },
-    select: { id: true },
-  });
+  const existingUser = await findUserByEmail(email);
 
   if (existingUser) {
-    const existingMembership = await prisma.membership.findUnique({
-      where: {
-        organizationId_userId: {
-          organizationId,
-          userId: existingUser.id,
-        },
-      },
-    });
+    const existingMembership = await findMembershipForUser(
+      organizationId,
+      existingUser.id,
+    );
 
     if (existingMembership) {
       throw new Error("USER_ALREADY_MEMBER");
     }
   }
 
-  const pendingInvitation = await prisma.invitation.findFirst({
-    where: {
-      organizationId,
-      invitedEmail: email,
-      status: "PENDING",
-    },
-  });
+  const pendingInvitation = await findPendingInvitation(organizationId, email);
 
   if (pendingInvitation) {
     if (pendingInvitation.expiresAt > new Date()) {
       throw new Error("INVITATION_ALREADY_PENDING");
     }
 
-    await prisma.invitation.update({
-      where: { id: pendingInvitation.id },
-      data: { status: "EXPIRED" },
-    });
+    await updateInvitation(prisma, pendingInvitation.id, { status: "EXPIRED" });
   }
 
   const rawToken = randomBytes(32).toString("hex");
@@ -108,39 +104,51 @@ export async function createInvitation(
   expiresAt.setDate(expiresAt.getDate() + INVITATION_EXPIRY_DAYS);
 
   const invitation = await prisma.$transaction(async (tx) => {
-    const created = await tx.invitation.create({
-      data: {
-        organizationId,
-        invitedEmail: email,
-        invitedUserId: existingUser?.id ?? null,
-        role: input.role,
-        tokenHash,
-        invitedById: userId,
-        expiresAt,
-      },
+    const created = await persistInvitation(tx, {
+      organizationId,
+      invitedEmail: email,
+      invitedUserId: existingUser?.id ?? null,
+      role: input.role,
+      tokenHash,
+      invitedById: userId,
+      expiresAt,
     });
 
-    await tx.activityLog.create({
-      data: {
-        organizationId,
-        actorId: userId,
-        action: "INVITATION_CREATED",
-        entityType: "INVITATION",
-        entityId: created.id,
-        metadata: {
-          email,
-          role: input.role,
-        },
+    await createInvitationActivity(tx, {
+      organizationId,
+      actorId: userId,
+      action: "INVITATION_CREATED",
+      entityType: "INVITATION",
+      entityId: created.id,
+      metadata: {
+        email,
+        role: input.role,
       },
     });
 
     return created;
   });
 
+  let emailDelivery: "disabled" | "sent" | "failed";
+  try {
+    emailDelivery = await sendInvitationEmail({
+      email,
+      organizationId,
+      role: input.role,
+      token: rawToken,
+    });
+  } catch (error) {
+    emailDelivery = "failed";
+    console.error("Invitation email delivery failed", {
+      name: error instanceof Error ? error.name : "UnknownError",
+    });
+  }
+
   return {
     ...sanitizeInvitation(invitation),
     token: rawToken,
-};
+    emailDelivery,
+  };
 }
 
 export async function listInvitations(
@@ -157,27 +165,15 @@ export async function listInvitations(
 
   const skip = (query.page - 1) * query.limit;
 
-  const [invitations, total] = await prisma.$transaction([
-    prisma.invitation.findMany({
-      where,
-      skip,
-      take: query.limit,
-      orderBy: { createdAt: "desc" },
-      include: {
-        invitedBy: {
-          select: { id: true, name: true, email: true },
-        },
-        invitedUser: {
-          select: { id: true, name: true, email: true },
-        },
-      },
-    }),
-    prisma.invitation.count({ where }),
-  ]);
+  const [invitations, total] = await findInvitationPage(
+    where,
+    skip,
+    query.limit,
+  );
 
   return {
     invitations: invitations.map((invitation) =>
-        sanitizeInvitation(invitation),
+      sanitizeInvitation(invitation),
     ),
     pagination: {
       page: query.page,
@@ -195,12 +191,7 @@ export async function revokeInvitation(
 ) {
   await verifyOrganizationAdmin(organizationId, userId);
 
-  const invitation = await prisma.invitation.findFirst({
-    where: {
-      id: invitationId,
-      organizationId,
-    },
-  });
+  const invitation = await findInvitationById(organizationId, invitationId);
 
   if (!invitation) {
     throw new Error("INVITATION_NOT_FOUND");
@@ -211,28 +202,22 @@ export async function revokeInvitation(
   }
 
   if (invitation.expiresAt <= new Date()) {
-    await prisma.invitation.update({
-      where: { id: invitation.id },
-      data: { status: "EXPIRED" },
-    });
+    await updateInvitation(prisma, invitation.id, { status: "EXPIRED" });
 
     throw new Error("INVITATION_EXPIRED");
   }
 
   return prisma.$transaction(async (tx) => {
-    const revoked = await tx.invitation.update({
-      where: { id: invitation.id },
-      data: { status: "REVOKED" },
+    const revoked = await updateInvitation(tx, invitation.id, {
+      status: "REVOKED",
     });
 
-    await tx.activityLog.create({
-      data: {
-        organizationId,
-        actorId: userId,
-        action: "INVITATION_REVOKED",
-        entityType: "INVITATION",
-        entityId: invitation.id,
-      },
+    await createInvitationActivity(tx, {
+      organizationId,
+      actorId: userId,
+      action: "INVITATION_REVOKED",
+      entityType: "INVITATION",
+      entityId: invitation.id,
     });
 
     return sanitizeInvitation(revoked);
@@ -245,9 +230,7 @@ export async function acceptInvitation(
 ) {
   const tokenHash = hashToken(token);
 
-  const existingInvitation = await prisma.invitation.findUnique({
-     where: { tokenHash },
-  });
+  const existingInvitation = await findInvitationByToken(prisma, tokenHash);
 
   if (!existingInvitation) {
     throw new Error("INVITATION_NOT_FOUND");
@@ -257,18 +240,15 @@ export async function acceptInvitation(
     existingInvitation.status === "PENDING" &&
     existingInvitation.expiresAt <= new Date()
   ) {
-    await prisma.invitation.update({
-        where: { id: existingInvitation.id },
-        data: { status: "EXPIRED" },
+    await updateInvitation(prisma, existingInvitation.id, {
+      status: "EXPIRED",
     });
 
     throw new Error("INVITATION_EXPIRED");
   }
 
   return prisma.$transaction(async (tx) => {
-    const invitation = await tx.invitation.findUnique({
-      where: { tokenHash },
-    });
+    const invitation = await findInvitationByToken(tx, tokenHash);
 
     if (!invitation) {
       throw new Error("INVITATION_NOT_FOUND");
@@ -279,69 +259,59 @@ export async function acceptInvitation(
     }
 
     if (invitation.expiresAt <= new Date()) {
-        throw new Error("INVITATION_EXPIRED");
+      throw new Error("INVITATION_EXPIRED");
     }
 
-    const user = await tx.user.findUnique({
-      where: { id: userId },
-      select: { id: true, email: true },
-    });
+    const user = await findAcceptingUser(tx, userId);
 
     if (!user) {
       throw new Error("USER_NOT_FOUND");
     }
 
-    if (user.email.toLowerCase() !== invitation.invitedEmail.toLowerCase()) {
+    if (
+      user.email.trim().toLowerCase() !==
+      invitation.invitedEmail.trim().toLowerCase()
+    ) {
       throw new Error("INVITATION_EMAIL_MISMATCH");
     }
 
-    const existingMembership = await tx.membership.findUnique({
-      where: {
-        organizationId_userId: {
-          organizationId: invitation.organizationId,
-          userId,
-        },
-      },
-    });
+    const existingMembership = await findMembershipForUserInTransaction(
+      tx,
+      invitation.organizationId,
+      userId,
+    );
 
     if (existingMembership) {
       throw new Error("USER_ALREADY_MEMBER");
     }
 
-    const organization = await tx.organization.findUnique({
-      where: { id: invitation.organizationId },
-      select: { isArchived: true },
-    });
+    const organization = await findInvitationOrganization(
+      tx,
+      invitation.organizationId,
+    );
 
     if (!organization || organization.isArchived) {
       throw new Error("ORGANIZATION_UNAVAILABLE");
     }
 
-    await tx.membership.create({
-      data: {
-        organizationId: invitation.organizationId,
-        userId,
-        role: invitation.role,
-      },
+    await createInvitationMembership(tx, {
+      organizationId: invitation.organizationId,
+      userId,
+      role: invitation.role,
     });
 
-    const accepted = await tx.invitation.update({
-      where: { id: invitation.id },
-      data: {
-        status: "ACCEPTED",
-        acceptedAt: new Date(),
-        invitedUserId: userId,
-      },
+    const accepted = await updateInvitation(tx, invitation.id, {
+      status: "ACCEPTED",
+      acceptedAt: new Date(),
+      invitedUserId: userId,
     });
 
-    await tx.activityLog.create({
-      data: {
-        organizationId: invitation.organizationId,
-        actorId: userId,
-        action: "INVITATION_ACCEPTED",
-        entityType: "INVITATION",
-        entityId: invitation.id,
-      },
+    await createInvitationActivity(tx, {
+      organizationId: invitation.organizationId,
+      actorId: userId,
+      action: "INVITATION_ACCEPTED",
+      entityType: "INVITATION",
+      entityId: invitation.id,
     });
 
     return sanitizeInvitation(accepted);

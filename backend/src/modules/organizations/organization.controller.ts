@@ -7,6 +7,7 @@ import { getOrganizationById } from "./organization.service.js";
 import { updateOrganizationSchema } from "./organization.validation.js";
 import { updateOrganization } from "./organization.service.js";
 import { archiveOrganization } from "./organization.service.js";
+import { getOrganizationMembers } from "./organization.service.js";
 
 export async function createOrganizationController(
   req: Request,
@@ -122,6 +123,45 @@ export async function getOrganizationByIdController(
     return res.status(500).json({
       success: false,
       message: "Failed to retrieve organization",
+    });
+  }
+}
+
+export async function getOrganizationMembersController(
+  req: Request,
+  res: Response,
+) {
+  const authenticatedReq = req as AuthenticatedRequest;
+
+  if (!authenticatedReq.user) {
+    return res.status(401).json({
+      success: false,
+      message: "Unauthorized",
+    });
+  }
+
+  try {
+    const members = await getOrganizationMembers(
+      authenticatedReq.user.id,
+      req.params.organizationId as string,
+    );
+
+    return res.status(200).json({
+      success: true,
+      data: members,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "ORGANIZATION_NOT_FOUND") {
+      return res.status(404).json({
+        success: false,
+        message: "Organization not found",
+      });
+    }
+
+    console.error("Get organization members error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve organization members",
     });
   }
 }

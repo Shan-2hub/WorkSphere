@@ -1,0 +1,253 @@
+openapi: 3.1.0
+info:
+  title: WorkSphere Analytics Service
+  version: 1.0.0
+  description: |
+    Analytics API routes as registered in analytics-service/app/main.py.
+    Protected routes require X-Service-Token. Responses include X-Request-Id
+    for request correlation.
+servers:
+  - url: http://localhost:8000
+    description: Local Compose analytics service
+security:
+  - serviceToken: []
+paths:
+  /health:
+    get:
+      security: []
+      summary: Liveness check (does not check Redis)
+      responses:
+        "200":
+          description: Service process is responding
+  /ready:
+    get:
+      security: []
+      summary: Readiness check including Redis ping
+      responses:
+        "200":
+          description: Redis is reachable
+        "503":
+          description: Redis unavailable
+  /api/v1/analytics/tasks:
+    post:
+      summary: Calculate analytics for task records synchronously
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnalyticsRequest"
+      responses:
+        "200":
+          description: Analytics summary
+        "401":
+          description: Missing or invalid service token
+        "422":
+          description: Request validation or task data error
+  /api/v1/analytics/tasks/csv:
+    post:
+      summary: Calculate analytics from a CSV upload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Analytics summary
+        "400":
+          description: Missing or non-CSV filename
+        "401":
+          description: Missing or invalid service token
+        "422":
+          description: Invalid encoding, columns, or task data
+  /api/v1/jobs/analytics:
+    post:
+      summary: Enqueue an analytics job
+      description: An optional Idempotency-Key (1–200 characters) makes repeat submissions return the existing job ID.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnalyticsRequest"
+      responses:
+        "200":
+          description: Job queued with job_id and queued status
+        "401":
+          description: Missing or invalid service token
+        "400":
+          description: Idempotency-Key is outside the accepted length
+        "422":
+          description: Invalid request data
+        "503":
+          description: Redis unavailable or job could not be queued
+  /api/v1/jobs/notifications:
+    post:
+      summary: Queue a task notification email
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailJobRequest"
+      responses:
+        "200": { description: Notification job queued }
+        "400": { description: Idempotency-Key length is invalid }
+        "401": { description: Missing or invalid service token }
+        "422": { description: Invalid email payload }
+        "503": { description: Redis unavailable }
+  /api/v1/jobs/reminders:
+    post:
+      summary: Schedule an email reminder for a task
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReminderJobRequest"
+      responses:
+        "200": { description: Reminder job accepted }
+        "400": { description: Idempotency-Key length is invalid }
+        "401": { description: Missing or invalid service token }
+        "422": { description: Invalid payload or run_at without timezone }
+        "503": { description: Redis unavailable }
+  /api/v1/jobs/reminders/{task_id}:
+    delete:
+      summary: Cancel pending reminders for a task
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "200": { description: Number of pending reminders cancelled }
+        "401": { description: Missing or invalid service token }
+        "503": { description: Redis unavailable }
+  /api/v1/jobs/analytics/dead-letter:
+    get:
+      summary: List analytics jobs in the dead-letter queue
+      responses:
+        "200":
+          description: Dead-letter job metadata returned
+        "401":
+          description: Missing or invalid service token
+        "503":
+          description: Redis unavailable
+  /api/v1/jobs/analytics/dead-letter/{job_id}/retry:
+    post:
+      summary: Retry a dead-letter analytics job
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job re-queued
+        "401":
+          description: Missing or invalid service token
+        "404":
+          description: Job is not in the dead-letter queue
+        "503":
+          description: Redis unavailable
+  /api/v1/jobs/analytics/{job_id}:
+    get:
+      summary: Read job status or completed analytics result
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job status and a result value when completed
+        "401":
+          description: Missing or invalid service token
+        "404":
+          description: Analytics job status not found (expired or unknown job ID)
+        "503":
+          description: Redis unavailable
+  /api/v1/jobs/{job_id}:
+    get:
+      summary: Read the status of an analytics, notification, or reminder job
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Job status and a result value when completed }
+        "401": { description: Missing or invalid service token }
+        "404": { description: Job status not found }
+        "503": { description: Redis unavailable }
+components:
+  securitySchemes:
+    serviceToken:
+      type: apiKey
+      in: header
+      name: X-Service-Token
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, minLength: 1, maxLength: 200 }
+  schemas:
+    TaskRecord:
+      type: object
+      additionalProperties: false
+      required: [task_id, project_id, status, created_at]
+      properties:
+        task_id: { type: string, minLength: 1 }
+        project_id: { type: string, minLength: 1 }
+        status: { type: string, minLength: 1 }
+        created_at: { type: string, format: date-time }
+        assignee_id: { type: [string, "null"] }
+        due_at: { type: [string, "null"], format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+        estimate_hours: { type: number, minimum: 0, default: 0 }
+    AnalyticsRequest:
+      type: object
+      required: [tasks]
+      properties:
+        tasks:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskRecord"
+    EmailJobRequest:
+      type: object
+      additionalProperties: false
+      required: [recipient, subject, text]
+      properties:
+        recipient: { type: string, format: email, minLength: 3, maxLength: 254 }
+        subject: { type: string, minLength: 1, maxLength: 200 }
+        text: { type: string, minLength: 1, maxLength: 10000 }
+    ReminderJobRequest:
+      allOf:
+        - $ref: "#/components/schemas/EmailJobRequest"
+        - type: object
+          required: [task_id, run_at]
+          properties:
+            task_id: { type: string, minLength: 1, maxLength: 128 }
+            run_at: { type: string, format: date-time, description: Must include a timezone }

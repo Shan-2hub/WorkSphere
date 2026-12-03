@@ -1,0 +1,54 @@
+name: Rollback template (requires owner setup)
+
+on:
+  workflow_dispatch:
+    inputs:
+      known_good_ref:
+        description: Previously validated branch, tag, or commit to restore
+        required: true
+        type: string
+      confirm:
+        description: Type ROLLBACK to acknowledge the production change
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: Restore selected revision after production approval
+    if: ${{ inputs.confirm == 'ROLLBACK' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Configure SSH
+        shell: bash
+        run: |
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      - name: Redeploy known-good revision
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          GIT_REF: ${{ inputs.known_good_ref }}
+        run: |
+          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER" && test -n "$DEPLOY_PATH"
+          if [[ ! "$GIT_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ || "$GIT_REF" == *".."* ]]; then
+            echo "known_good_ref must be a branch, tag, or commit using only letters, digits, dot, underscore, slash, or hyphen." >&2
+            exit 1
+          fi
+          if [[ ! "$DEPLOY_PATH" =~ ^/[A-Za-z0-9._/-]+$ || "$DEPLOY_PATH" == *".."* ]]; then
+            echo "DEPLOY_PATH must be a normalized absolute path without shell metacharacters." >&2
+            exit 1
+          fi
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$DEPLOY_PATH' && git fetch --all --tags && git checkout --detach '$GIT_REF' && docker compose --env-file infrastructure/production/.env.production -f infrastructure/production/compose.production.example.yml up -d --build --remove-orphans"

@@ -1,0 +1,238 @@
+{
+  "info": {
+    "_postman_id": "80dd977e-7563-42f3-93be-f42f17a9d8b0",
+    "name": "WorkSphere local APIs",
+    "description": "Examples based on the Express and FastAPI routes. Set tokens and IDs in collection variables; use synthetic data only.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "apiBase", "value": "http://localhost:4000/api/v1" },
+    { "key": "analyticsBase", "value": "http://localhost:8000" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "serviceToken", "value": "" },
+    { "key": "organizationId", "value": "" },
+    { "key": "projectId", "value": "" },
+    { "key": "taskId", "value": "" },
+    { "key": "webhookSigningSecret", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Express API",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"API Tester\",\"email\":\"tester@example.invalid\",\"password\":\"ChangeThis123!\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{apiBase}}/auth/register"
+          }
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"tester@example.invalid\",\"password\":\"ChangeThis123!\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{apiBase}}/auth/login"
+          }
+        },
+        {
+          "name": "Health",
+          "request": { "method": "GET", "url": "{{apiBase}}/health" }
+        },
+        {
+          "name": "List organizations",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{apiBase}}/organizations"
+          }
+        },
+        {
+          "name": "Create organization",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Demo Organization\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{apiBase}}/organizations"
+          }
+        },
+        {
+          "name": "List projects",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{apiBase}}/organizations/{{organizationId}}/projects"
+          }
+        },
+        {
+          "name": "Create project",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"name\":\"API demo\",\"description\":\"Synthetic Postman example\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{apiBase}}/organizations/{{organizationId}}/projects"
+          }
+        },
+        {
+          "name": "List project tasks",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{apiBase}}/organizations/{{organizationId}}/projects/{{projectId}}/tasks"
+          }
+        },
+        {
+          "name": "Create task",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"title\":\"Review API docs\",\"priority\":\"MEDIUM\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{apiBase}}/organizations/{{organizationId}}/projects/{{projectId}}/tasks"
+          }
+        },
+        {
+          "name": "Update task status (requires current version)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"status\":\"IN_PROGRESS\",\"expectedVersion\":1}", "options": { "raw": { "language": "json" } } },
+            "url": "{{apiBase}}/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notifications and reminders",
+      "item": [
+        {
+          "name": "Queue task notification",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-Service-Token", "value": "{{serviceToken}}" },
+              { "key": "Idempotency-Key", "value": "postman-notification-demo-1" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"recipient\":\"tester@example.invalid\",\"subject\":\"WorkSphere task update\",\"text\":\"A synthetic task notification from the Postman collection.\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{analyticsBase}}/api/v1/jobs/notifications"
+          }
+        },
+        {
+          "name": "Schedule task reminder",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-Service-Token", "value": "{{serviceToken}}" },
+              { "key": "Idempotency-Key", "value": "postman-reminder-demo-1" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"task_id\":\"{{taskId}}\",\"recipient\":\"tester@example.invalid\",\"subject\":\"WorkSphere task reminder\",\"text\":\"A synthetic task reminder from the Postman collection.\",\"run_at\":\"2030-01-01T10:00:00Z\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{analyticsBase}}/api/v1/jobs/reminders"
+          }
+        },
+        {
+          "name": "Cancel task reminders",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "X-Service-Token", "value": "{{serviceToken}}" }],
+            "url": "{{analyticsBase}}/api/v1/jobs/reminders/{{taskId}}"
+          }
+        },
+        {
+          "name": "Receive signed integration webhook",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const rawBody = pm.variables.replaceIn(pm.request.body.raw);",
+                  "const secret = pm.variables.get('webhookSigningSecret');",
+                  "if (!secret) { throw new Error('Set the local webhookSigningSecret collection variable before sending this request.'); }",
+                  "const signature = CryptoJS.HmacSHA256(rawBody, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: 'X-WorkSphere-Signature', value: signature });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"eventId\":\"postman-demo-event-1\",\"type\":\"organization.integration.ping\",\"organizationId\":\"{{organizationId}}\",\"data\":{\"source\":\"postman-demo\"}}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{apiBase}}/webhooks/events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Analytics API",
+      "item": [
+        {
+          "name": "Readiness",
+          "request": { "method": "GET", "url": "{{analyticsBase}}/ready" }
+        },
+        {
+          "name": "Analyze tasks",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-Service-Token", "value": "{{serviceToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"tasks\":[{\"task_id\":\"demo-1\",\"project_id\":\"demo-project\",\"status\":\"completed\",\"created_at\":\"2026-01-01T09:00:00Z\",\"completed_at\":\"2026-01-02T09:00:00Z\",\"estimate_hours\":2}]}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{analyticsBase}}/api/v1/analytics/tasks"
+          }
+        },
+        {
+          "name": "Queue analytics job",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-Service-Token", "value": "{{serviceToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"tasks\":[{\"task_id\":\"demo-1\",\"project_id\":\"demo-project\",\"status\":\"todo\",\"created_at\":\"2026-01-01T09:00:00Z\"}]}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{analyticsBase}}/api/v1/jobs/analytics"
+          }
+        }
+      ]
+    }
+  ]
+}

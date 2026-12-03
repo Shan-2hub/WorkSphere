@@ -11,6 +11,7 @@ import {
 
 import {
   createProjectSchema,
+  listProjectsQuerySchema,
   updateProjectSchema,
 } from "./project.validation.js";
 
@@ -47,6 +48,7 @@ export async function createProjectController(req: Request, res: Response) {
       data: project,
     });
   } catch (error) {
+    console.error("Create project error:", error);
     const message = error instanceof Error ? error.message : "UNKNOWN_ERROR";
 
     if (message === "ORGANIZATION_NOT_FOUND") {
@@ -84,11 +86,25 @@ export async function getOrganizationProjectsController(
       return res.status(401).json({ success: false, message: "Unauthorized" });
     }
 
-    const projects = await getOrganizationProjects(userId, organizationId);
+    const parsedQuery = listProjectsQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pagination parameters",
+        errors: parsedQuery.error.issues,
+      });
+    }
+
+    const result = await getOrganizationProjects(
+      userId,
+      organizationId,
+      parsedQuery.data,
+    );
 
     return res.status(200).json({
       success: true,
-      data: projects,
+      data: result.projects,
+      pagination: result.pagination,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "UNKNOWN_ERROR";
@@ -232,7 +248,12 @@ export async function archiveProjectController(req: Request, res: Response) {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "UNKNOWN_ERROR";
-
+    if (message === "FORBIDDEN") {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden",
+      });
+    }
     if (message === "ORGANIZATION_NOT_FOUND") {
       return res.status(404).json({
         success: false,

@@ -1,5 +1,12 @@
 import { prisma } from "../../prisma/client";
 import { CreateCommentInput } from "./comment.validation";
+import {
+  createCommentActivity,
+  createCommentRecord,
+  findOrganizationMembership,
+  findTaskComments,
+  findTaskInProject,
+} from "./comment.repository";
 
 export async function createComment(
   organizationId: string,
@@ -9,30 +16,17 @@ export async function createComment(
   input: CreateCommentInput,
 ) {
   // Verify organization membership
-  const membership = await prisma.membership.findUnique({
-    where: {
-      organizationId_userId: {
-        organizationId,
-        userId,
-      },
-    },
-  });
+  const membership = await findOrganizationMembership(organizationId, userId);
 
   if (!membership) {
     throw new Error("FORBIDDEN");
   }
+  if (membership.role === "AUDITOR") {
+    throw new Error("FORBIDDEN");
+  }
 
   // Verify task belongs to the specified organization and project
-  const task = await prisma.task.findFirst({
-    where: {
-      id: taskId,
-      organizationId,
-      projectId,
-      project: {
-        organizationId,
-      },
-    },
-  });
+  const task = await findTaskInProject(organizationId, projectId, taskId);
 
   if (!task) {
     throw new Error("TASK_NOT_FOUND");
@@ -40,35 +34,22 @@ export async function createComment(
 
   // Create comment and activity log together
   return prisma.$transaction(async (tx) => {
-    const comment = await tx.comment.create({
-      data: {
-        organizationId,
-        taskId,
-        authorId: userId,
-        content: input.content,
-      },
-      include: {
-        author: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-          },
-        },
-      },
+    const comment = await createCommentRecord(tx, {
+      organizationId,
+      taskId,
+      authorId: userId,
+      content: input.content,
     });
 
-    await tx.activityLog.create({
-      data: {
-        organizationId,
-        actorId: userId,
-        action: "COMMENT_CREATED",
-        entityType: "COMMENT",
-        entityId: comment.id,
-        metadata: {
-          taskId,
-          projectId,
-        },
+    await createCommentActivity(tx, {
+      organizationId,
+      actorId: userId,
+      action: "COMMENT_CREATED",
+      entityType: "COMMENT",
+      entityId: comment.id,
+      metadata: {
+        taskId,
+        projectId,
       },
     });
 
@@ -83,51 +64,18 @@ export async function listTaskComments(
   userId: string,
 ) {
   // Verify organization membership
-  const membership = await prisma.membership.findUnique({
-    where: {
-      organizationId_userId: {
-        organizationId,
-        userId,
-      },
-    },
-  });
+  const membership = await findOrganizationMembership(organizationId, userId);
 
   if (!membership) {
     throw new Error("FORBIDDEN");
   }
 
   // Verify task access
-  const task = await prisma.task.findFirst({
-    where: {
-      id: taskId,
-      organizationId,
-      projectId,
-      project: {
-        organizationId,
-      },
-    },
-  });
+  const task = await findTaskInProject(organizationId, projectId, taskId);
 
   if (!task) {
     throw new Error("TASK_NOT_FOUND");
   }
 
-  return prisma.comment.findMany({
-    where: {
-      organizationId,
-      taskId,
-    },
-    orderBy: {
-      createdAt: "asc",
-    },
-    include: {
-      author: {
-        select: {
-          id: true,
-          name: true,
-          email: true,
-        },
-      },
-    },
-  });
+  return findTaskComments(organizationId, taskId);
 }

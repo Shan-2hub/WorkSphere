@@ -20,6 +20,11 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+function sanitizeInvitation<T extends { tokenHash: string }>(invitation: T) {
+  const { tokenHash, ...safeInvitation } = invitation;
+  return safeInvitation;
+}
+
 function generateAccessToken(userId: string): string {
   return jwt.sign(
     { sub: userId },
@@ -78,6 +83,7 @@ export async function register(input: RegisterInput) {
       id: true,
       name: true,
       email: true,
+      platformRole: true,
       createdAt: true,
     },
   });
@@ -115,6 +121,7 @@ export async function login(input: LoginInput) {
       id: user.id,
       name: user.name,
       email: user.email,
+      platformRole: user.platformRole,
     },
     ...tokens,
   };
@@ -194,4 +201,62 @@ export async function logout(rawToken: string) {
   return {
     revoked: result.count > 0,
   };
+}
+
+export async function updateProfile(userId: string, name: string) {
+  return prisma.user.update({
+    where: { id: userId },
+    data: { name },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      avatarUrl: true,
+      updatedAt: true,
+    },
+  });
+}
+
+export async function changePassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      passwordHash: true,
+    },
+  });
+
+  if (!user) throw new Error("USER_NOT_FOUND");
+
+  const valid = await bcrypt.compare(currentPassword, user.passwordHash);
+
+  if (!valid) throw new Error("INVALID_CURRENT_PASSWORD");
+
+  if (currentPassword === newPassword) {
+    throw new Error("PASSWORD_UNCHANGED");
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, 12);
+
+  await prisma.$transaction(async (tx) => {
+    const updated = await tx.user.updateMany({
+      where: { id: userId, passwordHash: user.passwordHash },
+      data: { passwordHash },
+    });
+
+    if (updated.count !== 1) {
+      throw new Error("PASSWORD_CHANGED_CONCURRENTLY");
+    }
+
+    await tx.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  });
+
+  return { changed: true };
 }

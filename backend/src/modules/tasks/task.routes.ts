@@ -3,6 +3,8 @@ import { authenticate } from "../auth/auth.middleware.js";
 
 import {
   createTaskController,
+  createSubtaskController,
+  listSubtasksController,
   listTasksController,
   getTaskController,
   updateTaskController,
@@ -14,6 +16,8 @@ router.use(authenticate);
 
 router.post("/", createTaskController);
 router.get("/", listTasksController);
+router.post("/:taskId/subtasks", createSubtaskController);
+router.get("/:taskId/subtasks", listSubtasksController);
 router.get("/:taskId", getTaskController);
 router.patch("/:taskId", updateTaskController);
 

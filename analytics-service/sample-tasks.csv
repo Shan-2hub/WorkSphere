@@ -1,0 +1,3 @@
+task_id,project_id,status,created_at,assignee_id,due_at,completed_at,estimate_hours
+T001,P001,completed,2026-11-28T10:00:00Z,U001,2026-12-01T10:00:00Z,2026-11-30T10:00:00Z,5
+T002,P001,in_progress,2026-11-25T10:00:00Z,U002,2026-11-29T10:00:00Z,,3

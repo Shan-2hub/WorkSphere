@@ -1,0 +1,802 @@
+openapi: 3.1.0
+info:
+  title: WorkSphere Express API
+  version: 1.0.0
+  description: |
+    Express API route reference derived from the registered routers and Zod
+    request schemas. The API prefix is /api/v1. Protected routes use a JWT
+    access token in Authorization: Bearer. Responses commonly use
+    { success, message, data }; exact data fields vary by endpoint. Responses
+    include an X-Request-Id header for request correlation.
+    The production Nginx template rate-limits API traffic to 20 requests per
+    second per client with a burst of 40; rejected requests use Nginx's default
+    503 status. This limit is not applied when calling Express directly.
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local Compose API
+security:
+  - bearerAuth: []
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Organizations
+  - name: Projects
+  - name: Tasks
+  - name: Milestones
+  - name: Teams
+  - name: Activity
+  - name: Invitations
+  - name: Comments
+  - name: Platform
+  - name: Attachments
+  - name: Webhooks
+paths:
+  /health:
+    get:
+      tags: [Health]
+      security: []
+      summary: Check API and PostgreSQL connectivity
+      responses:
+        "200":
+          description: API is healthy and PostgreSQL SELECT 1 succeeded
+        "503":
+          description: PostgreSQL is unavailable
+  /auth/register:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Register an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 72 }
+      responses:
+        "201": { description: Account created; token fields are returned in data }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { description: Email is already registered }
+  /auth/login:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Authenticate with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 1 }
+      responses:
+        "200": { description: Access and refresh tokens returned in data }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { description: Invalid credentials }
+  /auth/refresh:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Rotate a refresh token and issue a new token pair
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        "200": { description: New access and refresh tokens returned in data }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { description: Invalid or expired refresh token }
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Revoke a refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        "200": { description: Refresh token revoked }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /auth/me:
+    get:
+      tags: [Authentication]
+      summary: Return the authenticated user
+      responses:
+        "200": { description: Current user data }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/profile:
+    patch:
+      tags: [Authentication]
+      summary: Update the current user's name
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+      responses:
+        "200": { description: Updated user data }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /auth/password:
+    patch:
+      tags: [Authentication]
+      summary: Change the current user's password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, minLength: 1 }
+                newPassword: { type: string, minLength: 8, maxLength: 128 }
+      responses:
+        "200": { description: Password changed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /organizations:
+    get:
+      tags: [Organizations]
+      summary: List organizations for the authenticated user
+      responses:
+        "200": { description: Organization list in data }
+    post:
+      tags: [Organizations]
+      summary: Create an organization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+      responses:
+        "201": { description: Organization created in data }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /organizations/{organizationId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      tags: [Organizations]
+      summary: Get organization details
+      responses:
+        "200": { description: Organization details in data }
+        "404": { description: Organization not found }
+    patch:
+      tags: [Organizations]
+      summary: Rename an organization (owner or admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+      responses:
+        "200": { description: Updated organization }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { description: Insufficient organization role }
+    delete:
+      tags: [Organizations]
+      summary: Archive an organization (owner only)
+      responses:
+        "200": { description: Archived organization }
+        "403": { description: Owner role required }
+  /organizations/{organizationId}/members:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      tags: [Organizations]
+      summary: List members of an organization the caller belongs to
+      responses:
+        "200": { description: Member name, email, organization role, and join date in data }
+        "404": { description: Organization not found or caller is not a member }
+  /organizations/{organizationId}/projects:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      tags: [Projects]
+      summary: List projects in an organization
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 100 }
+      responses:
+        "200": { description: Paginated projects in data }
+    post:
+      tags: [Projects]
+      summary: Create a project in an organization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProject"
+      responses:
+        "201": { description: Project created in data }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /organizations/{organizationId}/projects/{projectId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+    get:
+      tags: [Projects]
+      summary: Get a project
+      responses:
+        "200": { description: Project in data }
+        "404": { description: Project not found in this organization }
+    patch:
+      tags: [Projects]
+      summary: Update project fields
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProject"
+      responses:
+        "200": { description: Updated project in data }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Projects]
+      summary: Archive a project
+      responses:
+        "200": { description: Archived project }
+  /organizations/{organizationId}/projects/{projectId}/tasks:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+    get:
+      tags: [Tasks]
+      summary: List tasks within the project
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 100 }
+      responses:
+        "200": { description: Paginated tasks in data }
+    post:
+      tags: [Tasks]
+      summary: Create a task (status defaults to TODO and priority to MEDIUM)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTask"
+      responses:
+        "201": { description: Created task in data }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Project or milestone not found }
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+      - $ref: "#/components/parameters/taskId"
+    get:
+      tags: [Tasks]
+      summary: Get task details
+      responses:
+        "200": { description: Task in data }
+        "404": { description: Task not found in this project }
+    patch:
+      tags: [Tasks]
+      summary: Update task fields using optimistic concurrency
+      description: expectedVersion is required; the task version advances on a successful update.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTask"
+      responses:
+        "200": { description: Updated task in data }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { description: Task version conflict }
+        "404": { description: Task or milestone not found }
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/subtasks:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+      - $ref: "#/components/parameters/taskId"
+    get:
+      tags: [Tasks]
+      summary: List a task's subtasks
+      responses:
+        "200": { description: Subtask list }
+    post:
+      tags: [Tasks]
+      summary: Create a subtask under a task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTask"
+      responses:
+        "201": { description: Subtask created }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /organizations/{organizationId}/projects/{projectId}/milestones:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+    get:
+      tags: [Milestones]
+      summary: List project milestones
+      responses:
+        "200": { description: Milestone list }
+    post:
+      tags: [Milestones]
+      summary: Create a milestone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 2, maxLength: 100 }
+                description: { type: string, maxLength: 2000 }
+                dueDate: { type: [string, "null"], format: date-time }
+      responses:
+        "201": { description: Milestone created }
+  /organizations/{organizationId}/projects/{projectId}/milestones/{milestoneId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+      - name: milestoneId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Milestones]
+      summary: Get a milestone
+      responses:
+        "200": { description: Milestone details }
+    patch:
+      tags: [Milestones]
+      summary: Update milestone fields
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 2, maxLength: 100 }
+                description: { type: [string, "null"], maxLength: 2000 }
+                status: { type: string, enum: [PENDING, IN_PROGRESS, COMPLETED] }
+                dueDate: { type: [string, "null"], format: date-time }
+      responses:
+        "200": { description: Updated milestone }
+    delete:
+      tags: [Milestones]
+      summary: Delete a milestone
+      responses:
+        "200": { description: Milestone deleted }
+  /organizations/{organizationId}/teams:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      tags: [Teams]
+      summary: List teams in an organization
+      responses:
+        "200": { description: Team list }
+    post:
+      tags: [Teams]
+      summary: Create a team in an organization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                description: { type: string, maxLength: 2000 }
+      responses:
+        "201": { description: Team created }
+  /organizations/{organizationId}/teams/{teamId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - name: teamId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Teams]
+      summary: Get team details
+      responses:
+        "200": { description: Team details }
+        "404": { description: Team not found in this organization }
+    patch:
+      tags: [Teams]
+      summary: Update team name or description
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                description: { type: [string, "null"], maxLength: 2000 }
+      responses:
+        "200": { description: Updated team }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Teams]
+      summary: Delete a team
+      responses:
+        "200": { description: Team deleted }
+  /organizations/{organizationId}/teams/{teamId}/members:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - name: teamId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Teams]
+      summary: Add a user to a team
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [userId]
+              properties:
+                userId: { type: string, minLength: 1 }
+                role: { type: string, enum: [LEAD, MEMBER], default: MEMBER }
+      responses:
+        "201": { description: Team membership created }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /organizations/{organizationId}/teams/{teamId}/members/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - name: teamId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [Teams]
+      summary: Change a team member's role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties:
+                role: { type: string, enum: [LEAD, MEMBER] }
+      responses:
+        "200": { description: Team member role updated }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    delete:
+      tags: [Teams]
+      summary: Remove a user from a team
+      responses:
+        "200": { description: Team membership removed }
+  /organizations/{organizationId}/activity:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      tags: [Activity]
+      summary: List organization activity
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: action
+          schema: { type: string }
+        - in: query
+          name: entityType
+          schema: { type: string }
+      responses:
+        "200": { description: Activity entries in data }
+  /organizations/{organizationId}/invitations:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+    get:
+      tags: [Invitations]
+      summary: List organization invitations
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string, enum: [PENDING, ACCEPTED, REVOKED, EXPIRED] }
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200": { description: Invitation list }
+    post:
+      tags: [Invitations]
+      summary: Invite a user to an organization
+      description: Required fields and roles are controlled by the invitation schema.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+                role: { type: string, enum: [ADMIN, PROJECT_MANAGER, MEMBER, AUDITOR], default: MEMBER }
+      responses:
+        "201": { description: Invitation created }
+  /organizations/{organizationId}/invitations/{invitationId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - name: invitationId
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [Invitations]
+      summary: Revoke a pending invitation
+      responses:
+        "200": { description: Invitation revoked }
+        "404": { description: Invitation not found in this organization }
+  /invitations/accept:
+    post:
+      tags: [Invitations]
+      summary: Accept an invitation
+      description: Requires authentication; body accepts the invitation token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, minLength: 32 }
+      responses:
+        "200": { description: Invitation accepted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /platform/overview:
+    get:
+      tags: [Platform]
+      summary: Read platform administration overview
+      responses:
+        "200": { description: Overview returned for an authorized platform administrator }
+        "403": { description: Platform administrator role required }
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/comments:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+      - $ref: "#/components/parameters/taskId"
+    get:
+      tags: [Comments]
+      summary: List comments on a task
+      responses:
+        "200": { description: Comment list }
+    post:
+      tags: [Comments]
+      summary: Add a comment to a task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        "201": { description: Comment created }
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/attachments:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+      - $ref: "#/components/parameters/taskId"
+    get:
+      tags: [Attachments]
+      summary: List task attachments
+      responses:
+        "200": { description: Attachment metadata list }
+        "403": { description: Organization access denied }
+    post:
+      tags: [Attachments]
+      summary: Upload a task attachment (maximum 10 MiB)
+      parameters:
+        - in: header
+          name: X-File-Name
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 255 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+          application/pdf:
+            schema: { type: string, format: binary }
+      responses:
+        "201": { description: Attachment metadata created }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { description: Upload is not permitted for this role }
+        "502": { description: Object storage is unavailable }
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/attachments/{attachmentId}:
+    parameters:
+      - $ref: "#/components/parameters/organizationId"
+      - $ref: "#/components/parameters/projectId"
+      - $ref: "#/components/parameters/taskId"
+      - name: attachmentId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Attachments]
+      summary: Download a task attachment
+      responses:
+        "200":
+          description: Attachment bytes with safe download headers
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "404": { description: Attachment or task not found }
+        "502": { description: Object storage is unavailable }
+    delete:
+      tags: [Attachments]
+      summary: Delete a task attachment
+      responses:
+        "204": { description: Attachment deleted }
+        "403": { description: Deletion is not permitted for this role }
+        "404": { description: Attachment or task not found }
+        "502": { description: Object storage is unavailable }
+  /webhooks/events:
+    post:
+      tags: [Webhooks]
+      security: []
+      summary: Receive an HMAC-signed integration event
+      description: Sign the exact raw JSON body with HMAC-SHA256 using WEBHOOK_SIGNING_SECRET and send the lowercase hex digest in X-WorkSphere-Signature. Duplicate provider event IDs are idempotent.
+      parameters:
+        - in: header
+          name: X-WorkSphere-Signature
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [eventId, type, organizationId]
+              properties:
+                eventId: { type: string, minLength: 1, maxLength: 200 }
+                type: { type: string, const: organization.integration.ping }
+                organizationId: { type: string, minLength: 1, maxLength: 128 }
+                data: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Event recorded or acknowledged as a duplicate }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { description: Signature is missing or invalid }
+        "404": { description: Organization not found }
+        "409": { description: Event ID conflicts with an earlier event }
+        "503": { description: Integration is unconfigured or processing should be retried }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    organizationId:
+      name: organizationId
+      in: path
+      required: true
+      schema: { type: string }
+    projectId:
+      name: projectId
+      in: path
+      required: true
+      schema: { type: string }
+    taskId:
+      name: taskId
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    CreateProject:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        description: { type: string, maxLength: 2000 }
+        color: { type: string, pattern: "^#[0-9A-Fa-f]{6}$" }
+        startDate: { type: string, format: date-time }
+        dueDate: { type: string, format: date-time }
+    UpdateProject:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        description: { type: [string, "null"], maxLength: 2000 }
+        color: { type: string, pattern: "^#[0-9A-Fa-f]{6}$" }
+        status: { type: string, enum: [PLANNING, ACTIVE, ON_HOLD, COMPLETED, ARCHIVED] }
+        startDate: { type: [string, "null"], format: date-time }
+        dueDate: { type: [string, "null"], format: date-time }
+    CreateTask:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 2, maxLength: 200 }
+        description: { type: string, maxLength: 5000 }
+        priority: { type: string, enum: [LOW, MEDIUM, HIGH, URGENT] }
+        assigneeId: { type: string }
+        dueDate: { type: string, format: date-time }
+        milestoneId: { type: [string, "null"] }
+    UpdateTask:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      minProperties: 2
+      properties:
+        title: { type: string, minLength: 2, maxLength: 200 }
+        description: { type: [string, "null"], maxLength: 5000 }
+        status: { type: string, enum: [TODO, IN_PROGRESS, IN_REVIEW, COMPLETED] }
+        priority: { type: string, enum: [LOW, MEDIUM, HIGH, URGENT] }
+        assigneeId: { type: [string, "null"] }
+        dueDate: { type: [string, "null"], format: date-time }
+        milestoneId: { type: [string, "null"] }
+        expectedVersion: { type: integer, minimum: 1 }
+  responses:
+    BadRequest:
+      description: Invalid request or validation failed
+    Unauthorized:
+      description: Missing or invalid access token

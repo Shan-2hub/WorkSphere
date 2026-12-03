@@ -3,6 +3,8 @@
 .env
 .env.*
 !.env.example
+# Keep the non-secret production template; actual .env.production files remain ignored.
+!infrastructure/production/.env.production.example
 
 # Node
 node_modules/

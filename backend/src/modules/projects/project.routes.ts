@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authenticate } from "../auth/auth.middleware.js";
+import milestoneRoutes from "../milestones/milestone.routes.js";
 
 import {
   createProjectController,
@@ -12,6 +13,9 @@ import {
 const router = Router({ mergeParams: true });
 
 router.use(authenticate);
+
+// Milestone routes nested under projects
+router.use("/:projectId/milestones", milestoneRoutes);
 
 router.post("/", createProjectController);
 router.get("/", getOrganizationProjectsController);

@@ -1,10 +1,9 @@
-
 import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "WorkSphere | Project Management",
-  description: "Multi-tenant project management and workflow automation platform.",
+  title: "WorkSphere",
+  description: "WorkSphere - Project and workspace management",
 };
 
 export default function RootLayout({

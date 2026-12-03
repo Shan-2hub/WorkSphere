@@ -1,0 +1,6 @@
+ALTER TYPE "OrganizationRole" ADD VALUE 'PROJECT_MANAGER';
+ALTER TYPE "OrganizationRole" ADD VALUE 'AUDITOR';
+
+CREATE TYPE "PlatformRole" AS ENUM ('USER', 'ADMIN');
+ALTER TABLE "User"
+  ADD COLUMN "platformRole" "PlatformRole" NOT NULL DEFAULT 'USER';

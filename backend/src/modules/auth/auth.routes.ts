@@ -1,3 +1,4 @@
+
 import { Router } from "express";
 import {
   registerController,
@@ -5,6 +6,8 @@ import {
   refreshController,
   logoutController,
   meController,
+  updateProfileController,
+  changePasswordController,
 } from "./auth.controller.js";
 import { authenticate } from "./auth.middleware.js";
 
@@ -15,7 +18,9 @@ router.post("/login", loginController);
 router.post("/refresh", refreshController);
 router.post("/logout", logoutController);
 
-// Protected route
+// Protected routes
 router.get("/me", authenticate, meController);
+router.patch("/profile", authenticate, updateProfileController);
+router.patch("/password", authenticate, changePasswordController);
 
 export default router;

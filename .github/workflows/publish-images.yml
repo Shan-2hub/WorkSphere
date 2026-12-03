@@ -1,0 +1,104 @@
+name: Publish container images
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  verify:
+    name: Verify release
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: worksphere_user
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: worksphere_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U worksphere_user -d worksphere_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://worksphere_user:test-only-password@localhost:5432/worksphere_test?schema=public
+      JWT_ACCESS_SECRET: ci-only-secret-not-for-deployment
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify backend
+        working-directory: backend
+        run: |
+          npm ci
+          npm run db:generate
+          npx prisma migrate deploy
+          printf 'DATABASE_URL=%s\nJWT_ACCESS_SECRET=%s\n' "$DATABASE_URL" "$JWT_ACCESS_SECRET" > .env.test
+          npm test -- --maxWorkers=1
+          npm run typecheck
+      - name: Verify frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+          npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify analytics service
+        working-directory: analytics-service
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+          python -m pytest
+  publish:
+    name: Publish ${{ matrix.image }}
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - context: ./backend
+            image: worksphere-backend
+          - context: ./frontend
+            image: worksphere-frontend
+          - context: ./analytics-service
+            image: worksphere-analytics
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: image
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME" >> "$GITHUB_OUTPUT"
+      - uses: docker/metadata-action@v5
+        id: metadata
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=ref,event=tag
+            type=sha
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}

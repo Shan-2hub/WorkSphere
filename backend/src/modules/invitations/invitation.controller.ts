@@ -27,6 +27,7 @@ function handleError(res: Response, error: unknown) {
   const errorMap: Record<string, { status: number; message: string }> = {
     FORBIDDEN: { status: 403, message: "Forbidden" },
     ADMIN_REQUIRED: { status: 403, message: "Organization admin required" },
+    OWNER_REQUIRED: { status: 403, message: "Organization owner required to grant ADMIN" },
     ORGANIZATION_NOT_FOUND: { status: 404, message: "Organization not found" },
     ORGANIZATION_ARCHIVED: { status: 403, message: "Organization is archived" },
     USER_ALREADY_MEMBER: { status: 409, message: "User is already a member" },

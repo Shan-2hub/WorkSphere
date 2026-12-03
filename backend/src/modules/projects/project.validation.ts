@@ -29,5 +29,11 @@ export const updateProjectSchema = z.object({
   { message: "At least one field must be provided" }
 );
 
+export const listProjectsQuerySchema = z.object({
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().positive().max(100).default(100),
+}).strict();
+
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
+export type ListProjectsQuery = z.infer<typeof listProjectsQuerySchema>;

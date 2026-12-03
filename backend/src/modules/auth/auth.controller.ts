@@ -1,6 +1,114 @@
 import type { Request, Response } from "express";
 import { registerSchema, loginSchema } from "./auth.validation.js";
 import * as authService from "./auth.service.js";
+import {
+  updateProfileSchema,
+  changePasswordSchema,
+} from "./auth.validation.js";
+
+export async function updateProfileController(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const validation = updateProfileSchema.safeParse(req.body);
+
+  if (!validation.success) {
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: validation.error.issues.map((issue) => ({
+        field: issue.path.join("."),
+        message: issue.message,
+      })),
+    });
+    return;
+  }
+
+  try {
+    const userId = req.user?.id;
+
+    if (!userId) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const user = await authService.updateProfile(
+      userId,
+      validation.data.name
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Profile updated successfully",
+      data: user,
+    });
+  } catch {
+    res.status(500).json({
+      success: false,
+      message: "Failed to update profile",
+    });
+  }
+}
+
+export async function changePasswordController(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const validation = changePasswordSchema.safeParse(req.body);
+
+  if (!validation.success) {
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: validation.error.issues.map((issue) => ({
+        field: issue.path.join("."),
+        message: issue.message,
+      })),
+    });
+    return;
+  }
+
+  try {
+    const userId = req.user?.id;
+
+    if (!userId) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    await authService.changePassword(
+      userId,
+      validation.data.currentPassword,
+      validation.data.newPassword
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Password changed successfully. Please log in again.",
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "INVALID_CURRENT_PASSWORD") {
+      res.status(400).json({
+        success: false,
+        message: "Current password is incorrect",
+      });
+      return;
+    }
+
+    if (error instanceof Error && error.message === "PASSWORD_UNCHANGED") {
+      res.status(400).json({
+        success: false,
+        message: "New password must be different from your current password",
+      });
+      return;
+    }
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to change password",
+    });
+  }
+}
 
 export async function registerController(
   req: Request,
@@ -176,6 +284,7 @@ export async function meController(
         name: true,
         email: true,
         avatarUrl: true,
+        platformRole: true,
         createdAt: true,
       },
     });

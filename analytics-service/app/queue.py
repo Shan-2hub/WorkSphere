@@ -109,10 +109,14 @@ end
 return cancelled
 """
 
-
 def get_redis():
-    return redis.Redis.from_url(REDIS_URL, decode_responses=True)
-
+    return redis.Redis.from_url(
+        REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=10,
+        socket_timeout=10,
+        health_check_interval=30,
+    )
 
 def _status_key(job_id: str) -> str:
     return f"worksphere:jobs:status:{job_id}"

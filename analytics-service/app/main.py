@@ -12,6 +12,7 @@ from app.queue import (
     enqueue_email_job,
     get_job_status,
     get_redis,
+    get_redis_failure_diagnostics,
     list_dead_letter_jobs,
     retry_dead_letter_job,
 )
@@ -47,7 +48,21 @@ async def readiness():
         get_redis().ping()
         return {"status": "ready", "redis": "connected"}
     except Exception as exc:
-        logger.warning("Analytics readiness check failed: %s", type(exc).__name__)
+        diagnostics = get_redis_failure_diagnostics(exc)
+        logger.warning(
+            "Analytics readiness check failed: Redis connection "
+            "scheme=%s connection_scheme=%s tls=%s auth_configured=%s "
+            "dns=%s error_types=%s "
+            "connect_timeout_seconds=%s socket_timeout_seconds=%s",
+            diagnostics["scheme"],
+            diagnostics["connection_scheme"],
+            diagnostics["tls"],
+            diagnostics["auth_configured"],
+            diagnostics["dns"],
+            diagnostics["error_types"],
+            diagnostics["connect_timeout_seconds"],
+            diagnostics["socket_timeout_seconds"],
+        )
         raise HTTPException(status_code=503, detail="Redis unavailable")
 
 

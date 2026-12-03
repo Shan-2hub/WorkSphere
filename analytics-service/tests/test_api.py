@@ -41,6 +41,33 @@ def test_readiness_fails_when_redis_is_unavailable(monkeypatch):
     assert response.json() == {"detail": "Redis unavailable"}
 
 
+def test_readiness_logs_safe_redis_diagnostics(monkeypatch, caplog):
+    from app import queue
+
+    secret = "placeholder-secret"
+    monkeypatch.setattr(
+        queue,
+        "REDIS_URL",
+        f"redis://default:{secret}@cache.example.upstash.io:6379/0",
+    )
+    monkeypatch.setattr(queue.socket, "getaddrinfo", lambda *args, **kwargs: [])
+
+    class UnavailableRedis:
+        def ping(self):
+            raise ConnectionError(secret)
+
+    monkeypatch.setattr("app.main.get_redis", lambda: UnavailableRedis())
+
+    response = client.get("/ready")
+
+    assert response.status_code == 503
+    assert "connection_scheme=rediss" in caplog.text
+    assert "tls=True" in caplog.text
+    assert "dns=resolved" in caplog.text
+    assert "error_types=ConnectionError" in caplog.text
+    assert secret not in caplog.text
+
+
 def test_analytics_requires_authentication(monkeypatch):
     monkeypatch.setenv("ANALYTICS_SERVICE_TOKEN", "test-secret")
 

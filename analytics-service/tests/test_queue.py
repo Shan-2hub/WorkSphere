@@ -4,6 +4,52 @@ from datetime import datetime, timedelta, timezone
 from app import queue
 
 
+def test_upstash_redis_url_enables_tls(monkeypatch):
+    monkeypatch.setattr(
+        queue,
+        "REDIS_URL",
+        "redis://default:placeholder@cache.example.upstash.io:6379/0",
+    )
+
+    client = queue.get_redis()
+
+    assert client.connection_pool.connection_class.__name__ == "SSLConnection"
+
+
+def test_local_redis_url_remains_plaintext(monkeypatch):
+    monkeypatch.setattr(queue, "REDIS_URL", "redis://localhost:6379/0")
+
+    client = queue.get_redis()
+
+    assert client.connection_pool.connection_class.__name__ == "Connection"
+
+
+def test_redis_failure_diagnostics_do_not_include_credentials(monkeypatch):
+    secret = "placeholder-secret"
+    monkeypatch.setattr(
+        queue,
+        "REDIS_URL",
+        f"redis://default:{secret}@cache.example.upstash.io:6379/0",
+    )
+    monkeypatch.setattr(queue.socket, "getaddrinfo", lambda *args, **kwargs: [])
+
+    diagnostics = queue.get_redis_failure_diagnostics(
+        ConnectionError(secret)
+    )
+
+    assert diagnostics == {
+        "scheme": "redis",
+        "connection_scheme": "rediss",
+        "tls": True,
+        "auth_configured": True,
+        "dns": "resolved",
+        "error_types": "ConnectionError",
+        "connect_timeout_seconds": 10,
+        "socket_timeout_seconds": 10,
+    }
+    assert secret not in str(diagnostics)
+
+
 class FakeRedis:
     def __init__(self):
         self.values = {}
